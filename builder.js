@@ -10,7 +10,7 @@
   B.Builder = function (root, opts) {
     this.root = root;
     this.onChange = opts.onChange;
-    this.design = opts.design;
+    this.design = B.migrate(opts.design);
     this.tool = B.PALETTE[1];
     this.color = B.COLORS[0];
     this.rot = 1;
@@ -45,6 +45,7 @@
     root.querySelector('#btn-clear').addEventListener('click', function () {
       var d = B.newDesign();
       d.tyre = self.design.tyre; d.lift = self.design.lift; d.width = self.design.width; d.name = self.design.name;
+      d.suspension = self.design.suspension;
       self.setDesign(d);
     });
     this.refresh();
@@ -52,7 +53,7 @@
 
   var P = B.Builder.prototype;
 
-  P.setDesign = function (d) { this.design = d; this.syncOptions(); this.refresh(); };
+  P.setDesign = function (d) { this.design = B.migrate(d); this.root.querySelector('#build-feedback').textContent = ''; this.syncOptions(); this.refresh(); };
 
   P.syncName = function () { if (this.nameInput && document.activeElement !== this.nameInput) this.nameInput.value = this.design.name || 'My car'; };
 
@@ -125,13 +126,14 @@
     if (t.type === 'eraser') el.textContent = 'Eraser: tap a brick to remove it, or tap a wheel (below the car) to take it off.';
     else if (t.type === 'wheel') el.textContent = B.WHEELS[t.size].name + ' wheel – ' + Math.round(B.WHEELS[t.size].r * 200) + ' cm tall. Tap under a brick of the bottom row to put it there. Mix sizes and add as many as you like!';
     else if (t.shape === 'wedge') el.textContent = B.pieceName(t) + ' ' + B.WEDGE_ICONS[this.rot] + ' – half a brick cut diagonally. Press ↻ Rotate to turn it. A ◣ nose at the front cuts through the air!';
-    else if (t.type === 'engine') el.textContent = B.ENGINES[t.engine].name + ' – ' + B.ENGINES[t.engine].power / 1000 + ' kW of power, weighs ' + B.ENGINES[t.engine].massPerCell * 2 + ' kg. ' + B.MATERIALS.engine.hint;
+    else if (t.type === 'engine') el.textContent = B.ENGINES[t.engine].name + ' – ' + B.ENGINES[t.engine].power / 1000 + ' kW of power, weighs ' + B.ENGINES[t.engine].massPerCell * 2 + ' kg. ' + B.MATERIALS.engine.hint + ' Engines: ' + (this.stats ? this.stats.engines : 0) + '/5.';
     else el.textContent = B.pieceName(t) + ' – ' + B.MATERIALS[t.type].massPerCell * t.len + ' kg. ' + B.MATERIALS[t.type].hint;
   };
 
   var OPTIONS = [
     { key: 'tyre', box: '#opt-tyre', list: function () { return B.TYRES; }, label: function (t) { return t.name; } },
     { key: 'lift', box: '#opt-lift', list: function () { return B.LIFTS; }, label: function (l) { return l.name; } },
+    { key: 'suspension', box: '#opt-suspension', list: function () { return B.SUSPENSIONS; }, label: function (s) { return s.name; } },
     { key: 'width', box: '#opt-width', list: function () { return B.WIDTHS; }, label: function (w) { return w.name + ' (' + w.w + ' m)'; } }
   ];
 
@@ -186,15 +188,20 @@
 
   P.act = function (cell, erase) {
     if (!cell) return;
-    var changed, t = this.tool;
+    var changed, t = this.tool, problem = '';
     if (erase) changed = (cell.row >= 0 && B.removeAt(this.design, cell.col, cell.row)) || (cell.row <= 0 && B.removeWheelAt(this.design, cell.col));
-    else if (t.type === 'wheel') changed = B.placeWheel(this.design, cell.col, t.size);
+    else if (t.type === 'wheel') {
+      problem = B.wheelProblem(this.design, cell.col, t.size);
+      changed = B.placeWheel(this.design, cell.col, t.size);
+    }
     else if (cell.row >= 0) {
       var p = { type: t.type, len: t.len, col: cell.col, row: cell.row, color: this.color };
       if (t.engine) p.engine = t.engine;
       if (t.shape) { p.shape = t.shape; if (t.shape === 'wedge') p.rot = this.rot; }
+      problem = B.placementProblem(this.design, p);
       changed = B.placePiece(this.design, p);
     }
+    this.root.querySelector('#build-feedback').textContent = problem;
     if (changed) this.refresh();
   };
 
@@ -270,7 +277,7 @@
 
     // hover ghost
     if (this.hover && this.tool.type !== 'eraser' && this.tool.type !== 'wheel' && this.hover.row >= 0) {
-      var t = this.tool, ok = B.canPlace(d, { col: this.hover.col, row: this.hover.row, len: t.len });
+      var t = this.tool, ok = B.canPlace(d, { type: t.type, col: this.hover.col, row: this.hover.row, len: t.len });
       ctx.fillStyle = ok ? 'rgba(30,158,58,0.45)' : 'rgba(217,48,37,0.45)';
       var gp = { len: t.len, shape: t.shape, rot: this.rot };
       ctx.beginPath();
@@ -293,7 +300,10 @@
     }
     var html = '';
     html += row('⚖️ Weight', Math.round(s.mass) + ' kg', s.mass / 2500, 'Heavier cars are harder to speed up AND to stop.', '#6b7178');
-    html += row('🔥 Power', Math.round(s.power / 1000) + ' kW' + (s.engines > 1 ? ' (' + s.engines + ' engines)' : ''), s.power / 640000, 'How much work the engines can do every second. Each engine adds power AND weight.', '#e8710a');
+    html += row('🔥 Power', Math.round(s.power / 1000) + ' kW (' + s.engines + '/5 engines)', s.power / 640000, 'How much work the engines can do every second. Each engine adds power AND weight. Maximum 5 engines.', '#e8710a');
+    html += row('Boost energy', (s.boostEnergy / 1000000).toFixed(1) + ' MJ / ' + (s.boostEnergy / (s.boostPower || 1)).toFixed(0) + ' s', s.boostEnergy / (5 * B.BOOST_ENERGY), 'Fit boosters for rocket thrust. Each adds six seconds of fuel; extra boosters extend duration, not thrust. Hold B or Shift. No recharge during a race.', '#ff9800');
+    html += row('Jump lift', s.jumpSpeed.toFixed(1) + ' m/s', s.jumpSpeed / 9, 'Fit jumper pieces for upward lift. More jumpers help heavy cars, with diminishing returns. Press J while grounded; release to re-arm. Cooldown: 1.5 s.', '#8e24aa');
+    html += row('Shock absorption', B.SUSPENSIONS[this.design.suspension].name + ' / ' + Math.round(s.travel * 100) + ' cm', s.travel / 0.63, 'Firm springs respond quickly; soft shocks use longer travel and more damping to absorb bumps and landings without changing ride height.', '#00897b');
     html += row('💪 Power per kg', Math.round(s.powerPerKg) + ' W/kg', s.powerPerKg / 300, 'The most important number for speeding up: a = F ÷ m.', '#d93025');
     html += row('🏁 Top speed', Math.round(s.topSpeed * 3.6) + ' km/h', s.topSpeed * 3.6 / 300, 'Where engine push = air drag + rolling. Tall/wide cars hit more air.', '#1e9e3a');
     html += row('⏱️ 0–100 km/h', s.zeroTo100 ? s.zeroTo100.toFixed(1) + ' s' : 'never', s.zeroTo100 ? 1 - s.zeroTo100 / 20 : 0, 'Time to speed up from 0 to 100 km/h on flat road.', '#1e9e3a');

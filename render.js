@@ -66,6 +66,19 @@
           ctx.fillRect(x - S * 0.15, y + S * 0.1, S * 0.15, S * 0.12);
         }
       }
+      if (p.type === 'booster') {
+        ctx.fillStyle = '#333';
+        ctx.fillRect(x, y + S * 0.2, w * 0.18, S * 0.6);
+        ctx.fillStyle = '#fff8c4';
+        ctx.beginPath(); ctx.moveTo(x + w * 0.65, y + S * 0.85); ctx.lineTo(x + w * 0.4, y + S * 0.45);
+        ctx.lineTo(x + w * 0.6, y + S * 0.45); ctx.lineTo(x + w * 0.45, y + S * 0.1); ctx.lineTo(x + w * 0.8, y + S * 0.6); ctx.lineTo(x + w * 0.6, y + S * 0.6); ctx.closePath(); ctx.fill();
+      }
+      if (p.type === 'jumper') {
+        ctx.strokeStyle = '#f3e5f5'; ctx.lineWidth = S * 0.07;
+        ctx.beginPath(); ctx.moveTo(x + w * 0.2, y + S * 0.2);
+        for (var z = 0; z < 5; z++) ctx.lineTo(x + w * (0.25 + z * 0.12), y + S * (z % 2 ? 0.25 : 0.65));
+        ctx.lineTo(x + w * 0.85, y + S * 0.2); ctx.stroke();
+      }
       studs(p, x, y, color);
     });
 
@@ -206,11 +219,24 @@
     function pole(x, color, label, h) {
       var gx = sx(x), gy = sy(sim.ground(x));
       ctx.fillStyle = '#444'; ctx.fillRect(gx - 2, gy - (h || 70), 4, h || 70);
-      ctx.fillStyle = color; ctx.fillRect(gx + 2, gy - (h || 70), 36, 22);
-      ctx.fillStyle = '#111'; ctx.font = 'bold 12px system-ui, sans-serif';
+      ctx.font = 'bold 12px system-ui, sans-serif';
+      ctx.fillStyle = color; ctx.fillRect(gx + 2, gy - (h || 70), Math.max(36, ctx.measureText(label).width + 12), 22);
+      ctx.fillStyle = '#111';
       ctx.fillText(label, gx + 6, gy - (h || 70) + 15);
     }
     (track.markers || []).forEach(function (mk) { pole(mk.x, '#fff', mk.label, 55); });
+    (track.obstacles || []).forEach(function (box) {
+      if (box.end < x0 || box.x > x1) return;
+      var left = sx(box.x), top = sy(box.top), width = (box.end - box.x) * px, height = (box.top - box.bottom) * px;
+      ctx.fillStyle = '#343b45'; ctx.fillRect(left, top, width, height);
+      ctx.save(); ctx.beginPath(); ctx.rect(left, top, width, height); ctx.clip();
+      ctx.strokeStyle = '#f2cd37'; ctx.lineWidth = 9;
+      for (var stripe = left - height; stripe < left + width + height; stripe += 24) {
+        ctx.beginPath(); ctx.moveTo(stripe, top); ctx.lineTo(stripe + height, top + height); ctx.stroke();
+      }
+      ctx.restore();
+      ctx.strokeStyle = '#1b2a34'; ctx.lineWidth = 2; ctx.strokeRect(left, top, width, height);
+    });
     if (track.finishX) {
       var fx = sx(track.finishX), fy = sy(sim.ground(track.finishX));
       for (var i = 0; i < 8; i++) for (var j = 0; j < 2; j++) {
@@ -236,6 +262,13 @@
     ctx.rotate(-sim.a);
     ctx.scale(px, -px);
     ctx.translate(-s.comX, -s.comY);
+    if (sim.f.onboardBoost > 0) {
+      var tail = s.minX, flame = 0.7 + 0.15 * Math.sin(Date.now() / 35);
+      ctx.fillStyle = '#ff6a00';
+      ctx.beginPath(); ctx.moveTo(tail, 0.1); ctx.lineTo(tail - flame, 0.25); ctx.lineTo(tail, 0.45); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = '#fff3a0';
+      ctx.beginPath(); ctx.moveTo(tail, 0.18); ctx.lineTo(tail - flame * 0.6, 0.25); ctx.lineTo(tail, 0.36); ctx.closePath(); ctx.fill();
+    }
     // suspension struts
     ctx.strokeStyle = '#555'; ctx.lineWidth = 0.07;
     sim.wheels.forEach(function (w) {
@@ -266,7 +299,8 @@
       arrow(ctx, cx, cy + 16, -dir * clamp(f.drag * unit) * fx2, -dir * clamp(f.drag * unit) * fy2, '#d93025', f.drag > 200 ? 'air ' + kN(f.drag) : '');
       arrow(ctx, cx, cy + 32, -dir * clamp(f.brake * unit) * fx2, -dir * clamp(f.brake * unit) * fy2, '#f29900', f.brake > 50 ? 'brake ' + kN(f.brake) : '');
       if (Math.abs(f.gravity) > 300) arrow(ctx, cx, cy + 48, -clamp(f.gravity * unit) * fx2, -clamp(f.gravity * unit) * fy2, '#1a73e8', 'gravity ' + kN(Math.abs(f.gravity)));
-      if (f.booster > 50) arrow(ctx, cx, cy - 16, clamp(f.booster * unit) * fx2, clamp(f.booster * unit) * fy2, '#ff9800', 'BOOST ' + kN(f.booster));
+      var boostForce = f.booster + f.onboardBoost;
+      if (boostForce > 50) arrow(ctx, cx, cy - 16, clamp(boostForce * unit) * fx2, clamp(boostForce * unit) * fy2, '#ff9800', 'BOOST ' + kN(boostForce));
       if (f.scrape > 300) arrow(ctx, cx, cy + 64, -dir * clamp(f.scrape * unit) * fx2, -dir * clamp(f.scrape * unit) * fy2, '#795548', 'scrape ' + kN(f.scrape));
     }
   };

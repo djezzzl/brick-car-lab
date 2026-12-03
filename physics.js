@@ -19,12 +19,13 @@
     this.I = this.m * (L * L + H * H) / 12;
 
     // Body outline points (corners and edge middles of every brick shape) relative to the centre of mass.
-    var seen = {}, pts = [], roofCols = {};
+    var seen = {}, pts = [], polygons = [], roofCols = {};
     s.cells.forEach(function (c) {
       roofCols[c.col] = Math.max(roofCols[c.col] == null ? -1 : roofCols[c.col], c.row);
     });
     uniquePieces(s.cells).forEach(function (p) {
       var o = B.pieceOutline(p), local = [];
+      polygons.push(o.map(function (q) { return { x: (p.col + q[0]) * B.STUD - s.comX, y: (p.row + q[1]) * B.STUD - s.comY }; }));
       o.forEach(function (q, i) {
         var nx = o[(i + 1) % o.length];
         local.push(q, [(q[0] + nx[0]) / 2, (q[1] + nx[1]) / 2]);
@@ -38,6 +39,7 @@
       });
     });
     this.points = pts;
+    this.polygons = polygons;
 
     // Suspension: spring sags 40% of its travel when the car sits still.
     var sag = 0.4 * s.travel;
@@ -47,7 +49,7 @@
     var vx = xs.reduce(function (a, x) { return a + (x - xm) * (x - xm); }, 0);
     var beta = vx > 1e-6 ? n * (s.comX - xm) / vx : 0;
     this.springShare = xs.map(function (x) { return Math.max(0.15, 1 + beta * (x - xm)); });
-    this.c = 2 * 0.6 * Math.sqrt(this.k * this.m / n);
+    this.c = 2 * s.damping * Math.sqrt(this.k * this.m / n);
     this.kStop = this.k * 12;
     this.kLat = (60000 + this.mTotal * 300) * 2 / n;
     this.kTyre = (this.mTotal * B.G / n) / 0.02;
@@ -74,10 +76,14 @@
     this.upsideTime = 0;
     this.reverseTime = 0;
     this.scraping = 0;
-    this.f = { engine: 0, drag: 0, brake: 0, gravity: 0, rolling: 0, scrape: 0, booster: 0 };
+    this.f = { engine: 0, drag: 0, brake: 0, gravity: 0, rolling: 0, scrape: 0, booster: 0, onboardBoost: 0 };
     this.wheelspin = false;
     this.airborne = false;
     this.boosting = false;
+    this.boostEnergy = s.boostEnergy;
+    this.jumpCooldown = 0;
+    this.jumpHeld = false;
+    this.crashedObstacle = null;
   };
 
   function uniquePieces(cells) {
@@ -141,8 +147,47 @@
     return best;
   };
 
+  function overlaps(poly, box) {
+    var axes = [{ x: 1, y: 0 }, { x: 0, y: 1 }];
+    poly.forEach(function (p, i) {
+      var q = poly[(i + 1) % poly.length];
+      axes.push({ x: p.y - q.y, y: q.x - p.x });
+    });
+    var corners = [{ x: box.x, y: box.bottom }, { x: box.end, y: box.bottom }, { x: box.end, y: box.top }, { x: box.x, y: box.top }];
+    return axes.every(function (axis) {
+      function project(points) { return points.map(function (p) { return p.x * axis.x + p.y * axis.y; }); }
+      var a = project(poly), b = project(corners);
+      return Math.max.apply(null, a) >= Math.min.apply(null, b) && Math.max.apply(null, b) >= Math.min.apply(null, a);
+    });
+  }
+
+  P.checkObstacles = function (previous) {
+    var self = this, radius = this.s.length + this.s.height;
+    var movement = Math.hypot(this.x - previous.x, this.y - previous.y) + Math.abs(this.a - previous.a) * radius;
+    this.wheels.forEach(function (w, i) { movement = Math.max(movement, Math.hypot(w.x - previous.wheels[i].x, w.y - previous.wheels[i].y)); });
+    var steps = Math.max(1, Math.ceil(movement / 0.05));
+    (this.track.obstacles || []).some(function (box) {
+      if (box.end < Math.min(previous.x, self.x) - radius || box.x > Math.max(previous.x, self.x) + radius) return false;
+      // Sample the swept shapes, not just the final pose: thin barriers must catch fast cars too.
+      for (var i = 0; i <= steps; i++) {
+        var t = i / steps, x = previous.x + (self.x - previous.x) * t, y = previous.y + (self.y - previous.y) * t;
+        var a = previous.a + (self.a - previous.a) * t, ca = Math.cos(a), sa = Math.sin(a);
+        var hit = self.polygons.some(function (poly) {
+          return overlaps(poly.map(function (p) { return { x: x + p.x * ca - p.y * sa, y: y + p.x * sa + p.y * ca }; }), box);
+        }) || self.wheels.some(function (w, j) {
+          var wx = previous.wheels[j].x + (w.x - previous.wheels[j].x) * t;
+          var wy = previous.wheels[j].y + (w.y - previous.wheels[j].y) * t;
+          return Math.hypot(wx - Math.max(box.x, Math.min(box.end, wx)), wy - Math.max(box.bottom, Math.min(box.top, wy))) <= w.r;
+        });
+        if (hit) { self.crashedObstacle = box; return true; }
+      }
+      return false;
+    });
+  };
+
   P.step = function (dt, input) {
     var s = this.s, m = this.m, g = B.G, self = this;
+    var previous = (this.track.obstacles || []).length ? { x: this.x, y: this.y, a: this.a, wheels: this.wheels.map(function (w) { return { x: w.x, y: w.y }; }) } : null;
     var Fx = 0, Fy = -m * g, T = 0;
     function apply(fx, fy, px, py) { Fx += fx; Fy += fy; T += (px - self.x) * fy - (py - self.y) * fx; }
 
@@ -150,7 +195,10 @@
     var fwdX = ca, fwdY = sa, downX = sa, downY = -ca;
     var vf = this.forwardSpeed();
     var mu = s.grip[this.surface()];
-    var f = { engine: 0, drag: 0, brake: 0, gravity: 0, rolling: 0, scrape: 0, booster: 0 };
+    var f = { engine: 0, drag: 0, brake: 0, gravity: 0, rolling: 0, scrape: 0, booster: 0, onboardBoost: 0 };
+    this.jumpCooldown = Math.max(0, this.jumpCooldown - dt);
+    var jumpPressed = input.jumpPressed || (input.jump && !this.jumpHeld);
+    this.jumpHeld = !!input.jump;
 
     // Reverse when holding brake while stopped (to back out of trouble).
     if (input.brake && !input.gas && Math.abs(vf) < 0.3) this.reverseTime += dt;
@@ -189,6 +237,11 @@
       totalN += N;
     });
     var wheelsDown = contacts.length;
+    if (jumpPressed && s.jumpSpeed > 0 && this.jumpCooldown === 0 && wheelsDown > 0 && ca > 0.5) {
+      this.vy += s.jumpSpeed;
+      this.wheels.forEach(function (w) { w.vy += s.jumpSpeed; });
+      this.jumpCooldown = B.JUMP_COOLDOWN;
+    }
 
     // Engine push: power ÷ speed (capped at low speed), never more than the tyres can grip.
     var engineTotal = 0;
@@ -218,6 +271,21 @@
       w.fx += Fl * tx; w.fy += Fl * ty;
       w.spinRate = vt / w.r;
     });
+
+    if (input.boost && !input.brake && this.boostEnergy > 0) {
+      var energy = Math.min(this.boostEnergy, s.boostPower * dt);
+      var fraction = energy / (s.boostPower * dt);
+      var thrust = Math.min(s.boostThrust, s.boostPower / Math.max(Math.abs(vf), 10)) * fraction;
+      // Share thrust with the wheel masses so rockets do not tear against the suspension.
+      apply(thrust * this.m / this.mTotal * ca, thrust * this.m / this.mTotal * sa, this.x, this.y);
+      this.wheels.forEach(function (w) {
+        w.fx += thrust * w.mw / self.mTotal * ca;
+        w.fy += thrust * w.mw / self.mTotal * sa;
+      });
+      this.boostEnergy = Math.max(0, this.boostEnergy - energy);
+      f.onboardBoost = thrust;
+      this.boosting = true;
+    }
 
     // --- move wheels
     this.wheels.forEach(function (w) {
@@ -278,6 +346,7 @@
     this.x += this.vx * dt;
     this.y += this.vy * dt;
     this.a += this.w * dt;
+    if (previous && !this.crashedObstacle) this.checkObstacles(previous);
 
     if (roofHit && Math.cos(this.a) < 0.5) this.flipped = true;
     if (Math.cos(this.a) < -0.3) this.upsideTime += dt; else this.upsideTime = 0;

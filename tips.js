@@ -97,6 +97,22 @@
     }
   };
 
+  ['canyon', 'rhythm', 'works'].forEach(function (id) {
+    B.TIPS[id] = {
+      caveats: [
+        id === 'works' ? 'Fit a jumper. At about 30 km/h, press JUMP at the sign and release between jumps.' : 'Brake before crests, then release GAS to coast. Holding GAS throughout will launch you into the roof.',
+        'Low roofs are solid: tall builds or too much airtime cannot fit.',
+        'Soft shock absorbers reduce bouncing without raising the car.',
+        'Save onboard BOOST for the clear exit straight, not the covered sections.'
+      ],
+      checks: [
+        { test: function (s) { return s.height < 2; }, ok: function () { return 'Low enough for the covered sections.'; }, bad: function () { return 'Too tall for the low roofs. Lower the body or ride height.'; } },
+        { test: function (s) { return s.travel >= 0.2 && s.damping >= 0.6; }, ok: function () { return 'Shocks ready to absorb bumps and landings.'; }, bad: function () { return 'Choose soft shock absorption and enough suspension travel.'; } },
+        { test: function (s) { return id !== 'works' || s.jumpSpeed >= 5; }, ok: function () { return id === 'works' ? 'Jumper fitted with enough lift for the barriers.' : 'Use GAS, coasting and BRAKE to manage speed.'; }, bad: function () { return 'Fit a jumper; use lighter bricks or another jumper for more lift.'; } }
+      ]
+    };
+  });
+
   B.evaluateTips = function (trackId, stats) {
     var t = B.TIPS[trackId];
     return {

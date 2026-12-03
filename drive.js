@@ -1,6 +1,7 @@
 // Drive screen: runs a simulation, draws it and explains the physics live.
 (function (B) {
   var DT = 1 / 240;
+  var KEYS = { ArrowRight: 'gas', ArrowUp: 'gas', d: 'gas', w: 'gas', ArrowLeft: 'brake', ArrowDown: 'brake', a: 'brake', s: 'brake', b: 'boost', Shift: 'boost', j: 'jump' };
 
   B.Drive = function (root, opts) {
     this.root = root;
@@ -13,7 +14,10 @@
     window.addEventListener('orientationchange', function () { setTimeout(function () { self0.resize(); }, 300); });
     this.graph = root.querySelector('#speed-graph');
     this.gctx = this.graph.getContext('2d');
-    this.input = { gas: false, brake: false };
+    this.input = { gas: false, brake: false, boost: false, jump: false };
+    this.heldKeys = {};
+    this.pointers = {};
+    this.jumpQueued = false;
     this.paused = false;
     this.slow = false;
     this.arrows = true;
@@ -38,7 +42,9 @@
     this.lastV = 0;
     this.cam = { x: this.sim.x || 0, y: this.sim.y || 0, scale: 50 };
     this.paused = false;
-    this.input.gas = this.input.brake = false;
+    this.releaseInputs();
+    this.root.querySelector('#pedal-boost').disabled = this.stats.boosters === 0;
+    this.root.querySelector('#pedal-jump').disabled = this.stats.jumpers === 0;
     this.root.querySelector('#drive-title').textContent = track.emoji + ' ' + track.name;
     this.root.querySelector('#drive-challenge').textContent = track.challenge;
     this.root.querySelector('#drive-lesson').textContent = track.lesson;
@@ -58,7 +64,25 @@
     }
   };
 
-  P.stop = function () { this.running = false; };
+  P.stop = function () { this.running = false; this.releaseInputs(); };
+
+  P.syncInputs = function () {
+    var self = this;
+    Object.keys(this.input).forEach(function (action) {
+      var held = Object.keys(self.heldKeys).some(function (key) { return self.heldKeys[key] && KEYS[key] === action; }) ||
+        Object.keys(self.pointers).some(function (id) { return self.pointers[id] === action; });
+      if (action === 'jump' && held && !self.input.jump) self.jumpQueued = true;
+      self.input[action] = held;
+      self.root.querySelector('#pedal-' + action).classList.toggle('down', self.input[action]);
+    });
+  };
+
+  P.releaseInputs = function () {
+    this.heldKeys = {};
+    this.pointers = {};
+    this.syncInputs();
+    this.jumpQueued = false;
+  };
 
   // Fit the drive canvas to the screen (so pedals and road are visible without scrolling) and keep it sharp on retina screens.
   P.resize = function () {
@@ -74,20 +98,35 @@
 
   P.bindControls = function () {
     var self = this;
-    var keys = { ArrowRight: 'gas', ArrowUp: 'gas', d: 'gas', w: 'gas', ArrowLeft: 'brake', ArrowDown: 'brake', a: 'brake', s: 'brake' };
     window.addEventListener('keydown', function (e) {
       if (!self.running) return;
-      if (keys[e.key]) { self.input[keys[e.key]] = true; e.preventDefault(); }
-      if (e.key === ' ') { self.togglePause(); e.preventDefault(); }
-      if (e.key === 'r') self.restart();
+      var key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+      if (KEYS[key]) {
+        e.preventDefault();
+        if (!self.paused && !self.result) { self.heldKeys[key] = true; self.syncInputs(); }
+      }
+      if (key === ' ') { if (!e.repeat) self.togglePause(); e.preventDefault(); }
+      if (key === 'r' && !e.repeat) self.restart();
     });
-    window.addEventListener('keyup', function (e) { if (keys[e.key]) self.input[keys[e.key]] = false; });
-    [['#pedal-gas', 'gas'], ['#pedal-brake', 'brake']].forEach(function (p) {
-      var el = self.root.querySelector(p[0]);
-      el.addEventListener('pointerdown', function (e) { e.preventDefault(); self.input[p[1]] = true; try { el.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ } el.classList.add('down'); });
+    window.addEventListener('keyup', function (e) {
+      var key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+      if (KEYS[key]) { delete self.heldKeys[key]; self.syncInputs(); }
+    });
+    window.addEventListener('blur', function () { self.releaseInputs(); });
+    document.addEventListener('visibilitychange', function () { if (document.hidden) self.releaseInputs(); });
+    Object.keys(this.input).forEach(function (action) {
+      var el = self.root.querySelector('#pedal-' + action);
+      el.addEventListener('pointerdown', function (e) {
+        e.preventDefault();
+        if (!self.running || self.paused || self.result || el.disabled) return;
+        self.pointers[e.pointerId] = action; self.syncInputs();
+        try { el.setPointerCapture(e.pointerId); } catch (err) { /* synthetic events have no active pointer */ }
+      });
       el.addEventListener('contextmenu', function (e) { e.preventDefault(); });
       el.addEventListener('touchstart', function (e) { e.preventDefault(); }, { passive: false });
-      ['pointerup', 'pointercancel', 'lostpointercapture'].forEach(function (ev) { el.addEventListener(ev, function () { self.input[p[1]] = false; el.classList.remove('down'); }); });
+      ['pointerup', 'pointercancel', 'lostpointercapture'].forEach(function (ev) {
+        el.addEventListener(ev, function (e) { delete self.pointers[e.pointerId]; self.syncInputs(); });
+      });
     });
     this.root.querySelector('#btn-pause').addEventListener('click', function () { self.togglePause(); });
     this.root.querySelector('#btn-slow').addEventListener('click', function () { self.slow = !self.slow; self.updateButtons(); });
@@ -102,7 +141,7 @@
 
   P.exit = function (where) { this.stop(); this.onExit(where, this.track); };
   P.restart = function () { this.start(this.design, this.track); };
-  P.togglePause = function () { if (!this.result) { this.paused = !this.paused; this.updateButtons(); } };
+  P.togglePause = function () { if (!this.result) { this.paused = !this.paused; this.releaseInputs(); this.updateButtons(); } };
   P.updateButtons = function () {
     this.root.querySelector('#btn-pause').textContent = this.paused ? '▶️ Play' : '⏸️ Pause';
     this.root.querySelector('#btn-slow').classList.toggle('active', this.slow);
@@ -131,6 +170,8 @@
     var run = this.run, sim = this.sim;
     if (!run.started && this.input.gas) { run.started = true; this.root.querySelector('#hint-start').hidden = true; }
     var input = run.started ? this.input : { gas: false, brake: false };
+    if (run.started && this.jumpQueued) input = { gas: input.gas, brake: input.brake, boost: input.boost, jump: input.jump, jumpPressed: true };
+    this.jumpQueued = false;
     sim.step(dt, input);
     if (!run.started) return;
     B.updateRun(run, sim, dt);
@@ -142,6 +183,7 @@
 
   P.finish = function (res) {
     this.result = res;
+    this.releaseInputs();
     var el = this.root.querySelector('#result');
     el.hidden = false;
     el.querySelector('h2').textContent = res.win ? '🎉 You did it!' : '💥 Oops!';
@@ -204,18 +246,27 @@
     el.querySelector('#hud-acc').textContent = fmt(a) + ' m/s²';
     el.querySelector('#hud-inc').textContent = (a >= 0 ? '+' : '−') + Math.abs(a * 3.6).toFixed(1) + ' km/h every second';
     el.querySelector('#hud-time').textContent = run.time.toFixed(1) + ' s';
+    el.querySelector('#boost-energy').value = s.boostEnergy ? sim.boostEnergy / s.boostEnergy : 0;
+    el.querySelector('#boost-status').textContent = !s.boosters ? 'Fit a BOOSTER' : sim.boostEnergy <= 0 ? 'BOOST empty' : 'BOOST ' + (sim.boostEnergy / s.boostPower).toFixed(1) + ' s';
+    el.querySelector('#jump-status').textContent = !s.jumpers ? 'Fit a JUMPER' : sim.jumpCooldown > 0 ? 'JUMP ' + sim.jumpCooldown.toFixed(1) + ' s' : sim.airborne ? 'JUMP: land first' : 'JUMP ready';
+    el.querySelector('#pedal-boost').disabled = !s.boosters || sim.boostEnergy <= 0;
+    var signs = t.guidance || [], active = null, next = null;
+    signs.forEach(function (sign) { if (sign.x <= sim.x) active = sign; else if (!next) next = sign; });
+    el.querySelector('#track-guide').textContent = (active ? active.text : 'GAS to start; release to coast') + (next ? ' | In ' + Math.ceil(next.x - sim.x) + ' m: ' + next.text : '');
 
-    var net = f.engine - f.drag - f.brake - (f.rolling || 0) - (f.gravity || 0) - (f.scrape || 0);
+    var net = f.engine + f.booster + f.onboardBoost - f.drag - f.brake - (f.rolling || 0) - (f.gravity || 0) - (f.scrape || 0);
     var lines = [];
     lines.push('<div class="eq"><b>Newton’s rule:</b> a = F ÷ m</div>');
     lines.push('<div class="eq">F = <span class="g">push ' + kN(f.engine) + '</span> − <span class="r">air ' + kN(f.drag) + '</span> − <span class="o">brake ' + kN(f.brake) + '</span>' +
-      (f.gravity ? ' − <span class="b">gravity ' + kN(f.gravity) + '</span>' : '') + (f.scrape > 50 ? ' − <span class="br">scrape ' + kN(f.scrape) + '</span>' : '') + ' − rolling ' + kN(f.rolling || 0) + '</div>');
+      (f.gravity ? ' − <span class="b">gravity ' + kN(f.gravity) + '</span>' : '') + (f.scrape > 50 ? ' − <span class="br">scrape ' + kN(f.scrape) + '</span>' : '') + ' − rolling ' + kN(f.rolling || 0) +
+      (f.booster + f.onboardBoost > 0 ? ' + <span class="o">boost ' + kN(f.booster + f.onboardBoost) + '</span>' : '') + '</div>');
     lines.push('<div class="eq">a = ' + kN(net) + ' ÷ ' + Math.round(s.mass) + ' kg = <b>' + fmt(net / s.mass) + ' m/s²</b></div>');
     lines.push('<div class="eq small">Air drag = ½·ρ·Cd·A·v² – double speed ➜ 4× air push!</div>');
 
     var extra = '';
     if (sim.airborne) extra += '<div class="eq b">🎮 In the air: hold <b>BRAKE</b> to tip the nose down (stopping the wheels spins the car the other way!).</div>';
     if (f.booster > 0) extra += '<div class="eq o"><b>⚡ BOOSTER!</b> Extra push ' + kN(f.booster) + ' ➜ a bigger speed increment.</div>';
+    if (f.onboardBoost > 0) extra += '<div class="eq o"><b>Onboard BOOST!</b> Rocket thrust ' + kN(f.onboardBoost) + '. Fuel remaining: ' + (sim.boostEnergy / 1000).toFixed(0) + ' kJ.</div>';
     if (t.id === 'hill') {
       var sl = sim.slope(sim.x), th = Math.atan(sl) * 180 / Math.PI, need = Math.abs(sl);
       extra += '<div class="eq">Slope θ = <b>' + th.toFixed(0) + '°</b></div>';
@@ -234,8 +285,8 @@
       extra += '<div class="eq small"><span class="b">■ height m·g·h = ' + Math.round(pe / 1000) + ' kJ</span> (h = ' + h.toFixed(1) + ' m) · <span class="r">■ speed ½·m·v² = ' + Math.round(ke / 1000) + ' kJ</span></div>';
       if (t.id === 'mega' && h > 1) extra += '<div class="eq">Falling ' + h.toFixed(0) + ' m gives v = √(2·g·h) = ' + Math.round(Math.sqrt(2 * B.G * h) * 3.6) + ' km/h</div>';
     }
-    if (t.gaps || t.id === 'roller' || t.id === 'mega') {
-      extra += sim.airborne ? '<div class="eq b"><b>✈ Flying! ' + run.airTime.toFixed(2) + ' s</b> – only gravity acts: falling 9.8 m/s faster each second.</div>' :
+    if (t.gaps || t.id === 'roller' || t.id === 'mega' || s.jumpers) {
+      extra += sim.airborne ? '<div class="eq b"><b>✈ Flying! ' + run.airTime.toFixed(2) + ' s</b> – gravity pulls down; air slows you, and onboard BOOST can still push.</div>' :
         '<div class="eq">Last flight: ' + run.lastAir.toFixed(2) + ' s' + (run.flips ? ' · flips: ' + run.flips : '') + '</div>';
     }
     el.querySelector('#formulas').innerHTML = lines.join('') + extra;

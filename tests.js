@@ -128,6 +128,159 @@
     assert(B.validate(d).length === 0, B.validate(d).join(' '));
   });
 
+  test('engine cap rejects a sixth engine and flags old oversized builds without deleting parts', function () {
+    var d = B.newDesign();
+    for (var i = 0; i < 5; i++) {
+      assert(B.placePiece(d, { type: 'engine', engine: 'tiny', col: i * 2, row: 0, len: 2 }), 'engine ' + i);
+    }
+    var sixth = { type: 'engine', engine: 'tiny', col: 10, row: 0, len: 2 };
+    assert(!B.canPlace(d, sixth) && !B.placePiece(d, sixth), 'sixth engine must be refused');
+    assert(/5 engines/.test(B.placementProblem(d, sixth)), 'explain the engine limit');
+    d.pieces.push(sixth);
+    var loaded = B.migrate(JSON.parse(JSON.stringify(d)));
+    assert(loaded.pieces.length === 6 && /5 engines/.test(B.validate(loaded).join(' ')), 'preserve and flag legacy build');
+    B.removeAt(d, 0, 0);
+    B.removeAt(d, 2, 0);
+    assert(B.placePiece(d, { type: 'engine', engine: 'fusion', col: 0, row: 0, len: 2 }), 'replace after removing engine');
+  });
+
+  test('new modules and stronger engines contribute physical weight and usable ability stats', function () {
+    var d = B.PRESETS.sport(), original = B.computeStats(d);
+    d.pieces.push({ type: 'booster', col: 3, row: 2, len: 2 });
+    d.pieces.push({ type: 'jumper', col: 6, row: 2, len: 2 });
+    var s = B.computeStats(d);
+    assert(s.mass > original.mass && s.boostEnergy > 0 && s.boostPower > 0 && s.jumpSpeed > 0, 'functional weighted modules');
+    d.pieces.push({ type: 'booster', col: 8, row: 2, len: 2 });
+    assert(B.computeStats(d).boostEnergy === 2 * s.boostEnergy, 'second tank doubles energy');
+    ['plasma', 'fusion'].forEach(function (engine) {
+      var stronger = B.PRESETS.sport(); stronger.pieces.filter(function (p) { return p.type === 'engine'; })[0].engine = engine;
+      assert(B.computeStats(stronger).power > B.ENGINES.rocket.power, engine + ' stronger than rocket');
+    });
+  });
+
+  test('suspension tuning preserves old ride height while changing travel and damping', function () {
+    var d = B.migrate(B.PRESETS.sport()), balanced = B.computeStats(d);
+    assert(d.suspension === 'balanced', 'old cars default to balanced');
+    d.suspension = 'soft';
+    var soft = B.computeStats(d);
+    d.suspension = 'firm';
+    var firm = B.computeStats(d);
+    assert(soft.clearance === balanced.clearance && firm.clearance === balanced.clearance, 'ride height unchanged');
+    assert(soft.travel > balanced.travel && balanced.travel > firm.travel, 'different usable travel');
+    assert(soft.damping > firm.damping, 'soft suspension absorbs rebound');
+  });
+
+  test('onboard boost increases speed, spends finite energy, and stops when empty', function () {
+    var d = B.PRESETS.sport();
+    d.pieces.push({ type: 'booster', col: 3, row: 2, len: 2 });
+    var normal = run(d, flatTrack(), 3, { gas: true });
+    var boosted = run(d, flatTrack(), 3, { gas: true, boost: true });
+    assert(boosted.forwardSpeed() > normal.forwardSpeed() + 8, 'boost should be noticeably faster');
+    assert(Math.abs(boosted.boostEnergy - B.computeStats(d).boostEnergy / 2) < 1000, 'half the tank after three seconds');
+    for (var t = 0; t < 4; t += 1 / 240) boosted.step(1 / 240, { boost: true });
+    assert(boosted.boostEnergy === 0 && boosted.f.onboardBoost === 0, 'empty tank cannot keep boosting');
+    var left = normal.boostEnergy;
+    normal.step(1 / 240, { boost: false });
+    assert(normal.boostEnergy === left, 'no passive drain or recharge');
+    normal.step(1 / 240, { boost: true, brake: true });
+    assert(normal.boostEnergy === left && normal.f.onboardBoost === 0, 'brake overrides boost');
+    var fresh = new B.SideSim(B.computeStats(d), flatTrack());
+    assert(fresh.boostEnergy === left, 'restart refills the tank');
+  });
+
+  test('last fraction of boost energy produces only proportional thrust', function () {
+    var s = B.computeStats(B.PRESETS.adventure()), sim = new B.SideSim(s, flatTrack()), dt = 1 / 240;
+    sim.boostEnergy = s.boostPower * dt / 4;
+    sim.step(dt, { boost: true });
+    assert(sim.boostEnergy === 0, 'last energy consumed');
+    assert(Math.abs(sim.f.onboardBoost - Math.min(s.boostThrust, s.boostPower / 10) / 4) < 0.01, 'partial force on final tick');
+    var plain = new B.SideSim(B.computeStats(B.PRESETS.sport()), flatTrack());
+    plain.step(dt, { boost: true, jump: true });
+    assert(plain.f.onboardBoost === 0 && plain.boostEnergy === 0 && plain.jumpCooldown === 0, 'no free abilities without modules');
+  });
+
+  test('jump needs a fresh press on the ground, shares impulse with wheels, and recharges', function () {
+    var d = B.PRESETS.adventure(), sim = run(d, flatTrack(), 1, {}), y0 = sim.y, dt = 1 / 240;
+    sim.step(dt, { jump: true });
+    assert(sim.vy > 3 && sim.wheels.every(function (w) { return w.vy > 3; }), 'whole car launches together');
+    assert(sim.jumpCooldown > 1, 'cooldown starts');
+    for (var i = 0; i < 80; i++) sim.step(dt, { jump: true });
+    assert(sim.y > y0 + 0.7 && sim.airborne, 'car visibly jumps');
+    sim.step(dt, { jump: false });
+    var vy = sim.vy;
+    sim.step(dt, { jump: true });
+    assert(sim.vy < vy, 'no midair jump');
+    for (i = 0; i < 240 * 4; i++) sim.step(dt, { jump: true });
+    assert(sim.jumpCooldown === 0 && sim.speed() < 0.1, 'holding does not autojump on landing');
+    sim.step(dt, { jump: false });
+    sim.step(dt, { jump: true });
+    assert(sim.vy > 3, 'can jump again after release and landing');
+  });
+
+  test('a queued jump press is consumed without requiring the button to remain held', function () {
+    var sim = run(B.PRESETS.adventure(), flatTrack(), 1, {}), dt = 1 / 240;
+    sim.step(dt, { jump: false, jumpPressed: true });
+    assert(sim.vy > 3 && sim.jumpCooldown > 1, 'short tap launches the car');
+    for (var i = 0; i < 240 * 4; i++) sim.step(dt, {});
+    assert(sim.jumpCooldown === 0 && sim.speed() < 0.1, 'queued tap does not repeat on landing');
+  });
+
+  test('soft shocks reduce peak landing acceleration at the same ride height', function () {
+    function drop(mode) {
+      var d = B.PRESETS.monster(); d.suspension = mode;
+      var sim = run(d, flatTrack(), 1, {}), peak = 0, dt = 1 / 240;
+      sim.y += 2;
+      sim.wheels.forEach(function (w) { w.y += 2; });
+      for (var i = 0; i < 240 * 3; i++) {
+        var old = sim.vy;
+        sim.step(dt, {});
+        peak = Math.max(peak, (sim.vy - old) / dt);
+        assert(isFinite(sim.y) && !sim.flipped, mode + ' stays stable');
+      }
+      return peak;
+    }
+    var firm = drop('firm'), soft = drop('soft');
+    assert(soft < firm * 0.9, 'soft peak ' + soft.toFixed(1) + ', firm ' + firm.toFixed(1));
+  });
+
+  test('solid obstacles catch a swept car but allow a car under a clear ceiling', function () {
+    var track = flatTrack(), s = B.computeStats(B.PRESETS.sport()), sim = new B.SideSim(s, track);
+    track.obstacles = [{ x: sim.maxX() + 1, end: sim.maxX() + 1.05, bottom: 0, top: 20, label: 'Wall' }];
+    sim.vx = 1000;
+    sim.wheels.forEach(function (w) { w.vx = 1000; });
+    sim.step(1 / 240, {});
+    assert(sim.crashedObstacle === track.obstacles[0], 'cannot tunnel through a thin wall');
+    track = flatTrack();
+    sim = new B.SideSim(s, track);
+    track.obstacles = [{ x: 0, end: 100, bottom: 4, top: 5, label: 'Ceiling' }];
+    sim.step(1 / 240, {});
+    assert(!sim.crashedObstacle, 'clear ceiling must not collide');
+  });
+
+  test('challenge tracks reward speed control instead of constant gas', function () {
+    ['canyon', 'rhythm', 'works'].forEach(function (id) {
+      var track = B.trackById(id);
+      assert(track, 'missing track ' + id);
+      track.ground = track.build();
+      function attempt(controlled) {
+        var sim = new B.SideSim(B.computeStats(B.PRESETS.adventure()), track), r = B.newRun(), result = null;
+        for (var i = 0; i < 240 * 90 && !result; i++) {
+          var target = id === 'canyon' ? 8 : id === 'rhythm' ? 5 : 8;
+          var input = controlled ? { gas: sim.forwardSpeed() < target, brake: sim.forwardSpeed() > target + 1 } : { gas: true };
+          if (controlled && id === 'works') input.jump = (sim.x > 34 && sim.x < 36) || (sim.x > 82 && sim.x < 84);
+          sim.step(1 / 240, input);
+          B.updateRun(r, sim, 1 / 240);
+          result = track.check(sim, r);
+        }
+        return { result: result, x: sim.x };
+      }
+      var controlled = attempt(true), flatOut = attempt(false);
+      assert(controlled.result && controlled.result.win, id + ' controlled run failed at ' + controlled.x.toFixed(1) + ': ' + JSON.stringify(controlled.result));
+      assert(flatOut.result && !flatOut.result.win, id + ' full throttle should fail');
+      assert(B.evaluateTips(id, B.computeStats(B.PRESETS.adventure())).checks.length > 0, id + ' has build guidance');
+    });
+  });
+
   test('no track fails a car that just sits at the start', function () {
     B.TRACKS.forEach(function (track) {
       track.ground = track.ground || track.build();

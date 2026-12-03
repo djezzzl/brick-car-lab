@@ -1,7 +1,7 @@
 // Car design model: placing bricks and wheels, validation and the car's physical stats.
 (function (B) {
   B.newDesign = function () {
-    return { name: 'My car', pieces: [], wheels: [], tyre: 'slick', lift: 'normal', width: 'normal' };
+    return { name: 'My car', pieces: [], wheels: [], tyre: 'slick', lift: 'normal', width: 'normal', suspension: 'balanced' };
   };
 
   // Bring saved cars from older versions (one wheel size for the whole car) up to date.
@@ -19,6 +19,7 @@
     if (!B.TYRES[d.tyre]) d.tyre = 'slick';
     if (!B.LIFTS[d.lift]) d.lift = 'normal';
     if (!B.WIDTHS[d.width]) d.width = 'normal';
+    if (!B.SUSPENSIONS[d.suspension]) d.suspension = 'balanced';
     return d;
   };
 
@@ -38,10 +39,15 @@
     return null;
   };
 
+  B.placementProblem = function (design, piece) {
+    if (piece.type === 'engine' && design.pieces.filter(function (p) { return p.type === 'engine'; }).length >= B.MAX_ENGINES) return 'Maximum 5 engines. Remove an engine or choose a stronger one.';
+    if (piece.col < 0 || piece.row < 0 || piece.row >= B.GRID_H || piece.col + piece.len > B.GRID_W) return 'This piece does not fit inside the grid.';
+    for (var i = 0; i < piece.len; i++) if (B.pieceAt(design, piece.col + i, piece.row)) return 'There is already a piece here. Erase it first.';
+    return '';
+  };
+
   B.canPlace = function (design, piece) {
-    if (piece.col < 0 || piece.row < 0 || piece.row >= B.GRID_H || piece.col + piece.len > B.GRID_W) return false;
-    for (var i = 0; i < piece.len; i++) if (B.pieceAt(design, piece.col + i, piece.row)) return false;
-    return true;
+    return !B.placementProblem(design, piece);
   };
 
   B.placePiece = function (design, piece) {
@@ -100,6 +106,7 @@
     var chassis = cells.filter(function (c) { return c.row === 0; });
     if (chassis.length === 0) problems.push('Put some bricks in the bottom row – that is the floor (chassis) the wheels hold.');
     if (engines === 0) problems.push('Add an engine – without it nothing pushes the car!');
+    if (engines > B.MAX_ENGINES) problems.push('Maximum 5 engines. Remove extra engines before driving.');
     if (design.wheels.length < 2) problems.push('Add at least 2 wheels: pick a wheel size, then tap under the bottom row.');
     if (design.wheels.some(function (w) { return !B.pieceAt(design, w.col, 0); })) problems.push('A wheel has no brick above it – add a brick in the bottom row there.');
     if (chassis.length && !B.isConnected(cells)) problems.push('Some bricks are floating! Every brick must touch another brick.');
@@ -153,11 +160,12 @@
     var tyre = B.TYRES[design.tyre];
     var lift = B.LIFTS[design.lift];
     var width = B.WIDTHS[design.width];
+    var suspension = B.SUSPENSIONS[design.suspension || 'balanced'];
     var cells = B.cellsOf(design);
     var occupied = {};
     cells.forEach(function (c) { occupied[c.col + ',' + c.row] = true; });
 
-    var mass = 0, mx = 0, my = 0, spoilerCells = 0, power = 0, engines = 0, nose = 0, tail = 0;
+    var mass = 0, mx = 0, my = 0, spoilerCells = 0, power = 0, engines = 0, boosters = 0, jumpers = 0, nose = 0, tail = 0;
     var minCol = Infinity, maxCol = -Infinity, topRow = 0;
     cells.forEach(function (c) {
       var m = B.cellMass(c.piece);
@@ -168,6 +176,8 @@
     });
     design.pieces.forEach(function (p) {
       if (p.type === 'engine') { power += B.ENGINES[p.engine].power; engines++; }
+      if (p.type === 'booster') boosters++;
+      if (p.type === 'jumper') jumpers++;
       // A wedge sloping down towards the front with open air ahead is a pointy nose; one at the back is a tail.
       if (p.shape === 'wedge' && p.rot === 1 && !occupied[(p.col + p.len) + ',' + p.row]) nose++;
       if (p.shape === 'wedge' && p.rot === 0 && !occupied[(p.col - 1) + ',' + p.row]) tail++;
@@ -200,6 +210,12 @@
       mass: mass,
       power: power,
       engines: engines,
+      boosters: boosters,
+      jumpers: jumpers,
+      boostEnergy: boosters * B.BOOST_ENERGY,
+      boostPower: boosters ? B.BOOST_POWER : 0,
+      boostThrust: boosters ? B.BOOST_THRUST : 0,
+      jumpSpeed: mass ? Math.min(9, B.JUMP_IMPULSE * Math.sqrt(jumpers) / mass) : 0,
       powerPerKg: mass ? power / mass : 0,
       comX: comX, comY: comY, hCoM: hCoM,
       clearance: clearance,
@@ -213,7 +229,8 @@
       wheelbase: frontX - rearX,
       rearX: rearX, frontX: frontX,
       wheelR: rMax, wheelRMin: rMin,
-      travel: lift.travel,
+      travel: lift.travel * suspension.travel,
+      damping: suspension.damping,
       width: width.w,
       frontalArea: frontalArea,
       cd: cd, cdA: cdA,
@@ -240,6 +257,15 @@
   }
 
   B.PRESETS = {
+    adventure: function () {
+      var d = B.PRESETS.sport();
+      d.name = 'Trail Hopper';
+      d.wheels = [{ col: 1, size: 'big' }, { col: 10, size: 'big' }];
+      d.tyre = 'offroad'; d.lift = 'high'; d.suspension = 'soft';
+      brick(d, 'booster', 3, 2, 2);
+      brick(d, 'jumper', 5, 2, 2);
+      return d;
+    },
     sport: function () {
       var d = { name: 'Red Rocket', pieces: [], wheels: [{ col: 1, size: 'small' }, { col: 10, size: 'small' }], tyre: 'slick', lift: 'low', width: 'wide' };
       var red = '#d01012';

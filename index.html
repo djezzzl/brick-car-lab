@@ -31,7 +31,9 @@
           <h2>2. Wheels &amp; suspension</h2>
           <div class="optrow"><b>Wheels <small>pick a size, then tap under the car</small></b><span id="wheel-tools"></span></div>
           <div class="optrow"><b>Tyres</b><span id="opt-tyre"></span></div>
-          <div class="optrow"><b>Suspension</b><span id="opt-lift"></span></div>
+          <div class="optrow"><b>Ride height</b><span id="opt-lift"></span></div>
+          <div class="optrow"><b>Shock absorption</b><span id="opt-suspension"></span></div>
+          <p class="small">Firm: short travel, quick response. Soft: longer travel and less rebound for rocks and landings. Ride height stays the same.</p>
           <div class="optrow"><b>Axle width</b><span id="opt-width"></span></div>
         </div>
       </div>
@@ -41,6 +43,7 @@
           <h2>3. Build! <small>Tap to add · 🧽 or right-click to remove</small></h2>
           <div class="row"><b>Car name:</b> <input id="car-name" maxlength="24" autocomplete="off" placeholder="My car"></div>
           <canvas id="builder-canvas"></canvas>
+          <p id="build-feedback" class="hint" role="status"></p>
           <div class="row">
             <b>Start from:</b>
             <button data-preset="sport">🏎️ Sport car</button>
@@ -48,6 +51,7 @@
             <button data-preset="monster">🛻 Monster truck</button>
             <button data-preset="truck">🚚 Six wheeler</button>
             <button data-preset="tower">🗼 Wobbly tower</button>
+            <button data-preset="adventure">🦘 Trail Hopper</button>
             <button id="btn-clear">🗑️ Empty</button>
           </div>
           <ul id="problems"></ul>
@@ -86,7 +90,8 @@
       <div class="drive-body">
         <div class="stage">
           <canvas id="drive-canvas" width="1000" height="520"></canvas>
-          <div id="hint-start" class="overlay-hint">Hold <b>GAS</b> to start!<br><small>BRAKE slows down · in the air BRAKE tips the nose down · keys → ←</small></div>
+          <div id="track-guide" class="track-guide"></div>
+          <div id="hint-start" class="overlay-hint">Hold <b>GAS</b> to start!<br><small>→ GAS · ← BRAKE · B / Shift BOOST · J JUMP · Space pause</small></div>
           <div id="result" class="result" hidden>
             <h2></h2>
             <div class="stars"></div>
@@ -103,7 +108,13 @@
           </div>
           <div class="pedals">
             <button id="pedal-brake" class="pedal brake">BRAKE</button>
+            <button id="pedal-jump" class="pedal jump">JUMP <small>J</small></button>
+            <button id="pedal-boost" class="pedal boost">BOOST <small>B / Shift</small></button>
             <button id="pedal-gas" class="pedal gas">GAS</button>
+          </div>
+          <div class="ability-hud">
+            <span><span id="boost-status"></span> <progress id="boost-energy" max="1" value="0" aria-label="Booster energy"></progress></span>
+            <span id="jump-status"></span>
           </div>
         </div>
         <div class="lab panel">

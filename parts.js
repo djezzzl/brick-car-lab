@@ -8,6 +8,12 @@ window.BCL = window.BCL || {};
   B.AIR_DENSITY = 1.2;
   B.ROLLING = 0.015;
   B.BRAKE_FORCE = 14000; // newtons, same brakes on every car
+  B.MAX_ENGINES = 5;
+  B.BOOST_ENERGY = 1200000; // joules per booster, six seconds at full power
+  B.BOOST_POWER = 200000;
+  B.BOOST_THRUST = 12000;
+  B.JUMP_IMPULSE = 7500; // newton-seconds
+  B.JUMP_COOLDOWN = 1.5;
 
   B.MATERIALS = {
     plastic: { name: 'Plastic brick', massPerCell: 25, hint: 'A normal brick. Not too heavy, not too light.' },
@@ -16,14 +22,18 @@ window.BCL = window.BCL || {};
     window: { name: 'Window', massPerCell: 12, hint: 'Glass so the driver can see.' },
     spoiler: { name: 'Spoiler', massPerCell: 10, hint: 'Air pushes it DOWN: more grip when fast, but a bit more air drag.' },
     driver: { name: 'Driver', massPerCell: 8, hint: 'A minifig driver. Every cool car needs one!' },
-    engine: { name: 'Engine', massPerCell: 0, hint: 'Makes the push. Add more engines for more power – but each one adds weight!' }
+    engine: { name: 'Engine', massPerCell: 0, hint: 'Makes the push. Up to 5 engines per car; stronger ones add power AND weight.' },
+    booster: { name: 'Booster', massPerCell: 30, hint: 'Hold BOOST (B or Shift) for rocket thrust. Each piece adds 6 seconds of energy per race, plus weight. No recharge!' },
+    jumper: { name: 'Jumper', massPerCell: 35, hint: 'Press JUMP (J) to spring off the ground. Release before jumping again; recharge takes 1.5 seconds. Heavy cars jump lower.' }
   };
 
   B.ENGINES = {
     tiny: { name: 'Tiny engine', power: 30000, massPerCell: 45, color: '#9aa0a6' },
     normal: { name: 'Normal engine', power: 80000, massPerCell: 75, color: '#5f6368' },
     turbo: { name: 'Turbo engine', power: 160000, massPerCell: 110, color: '#e8710a' },
-    rocket: { name: 'Rocket engine', power: 320000, massPerCell: 160, color: '#d93025' }
+    rocket: { name: 'Rocket engine', power: 320000, massPerCell: 160, color: '#d93025' },
+    plasma: { name: 'Plasma engine', power: 500000, massPerCell: 200, color: '#8e24aa' },
+    fusion: { name: 'Fusion engine', power: 800000, massPerCell: 260, color: '#00897b' }
   };
 
   B.WHEELS = {
@@ -63,6 +73,12 @@ window.BCL = window.BCL || {};
     wide: { name: 'Wide', w: 2.2, extraMass: 40 }
   };
 
+  B.SUSPENSIONS = {
+    firm: { name: 'Firm', travel: 0.7, damping: 0.45 },
+    balanced: { name: 'Balanced', travel: 1, damping: 0.6 },
+    soft: { name: 'Soft / landing', travel: 1.8, damping: 0.95 }
+  };
+
   B.COLORS = ['#d01012', '#0055bf', '#f2cd37', '#237841', '#fe8a18', '#ffffff', '#1b2a34', '#a0a5a9', '#c870a0', '#69c3e2'];
 
   B.PALETTE = [
@@ -74,18 +90,25 @@ window.BCL = window.BCL || {};
     { id: 'l4', type: 'light', len: 4 },
     { id: 'h1', type: 'heavy', len: 1 },
     { id: 'h2', type: 'heavy', len: 2 },
+    { id: 'h4', type: 'heavy', len: 4 },
     { id: 'w1', type: 'window', len: 1 },
     { id: 'w2', type: 'window', len: 2 },
     { id: 's2', type: 'spoiler', len: 2 },
     { id: 'wg1', type: 'plastic', shape: 'wedge', len: 1 },
     { id: 'wg2', type: 'plastic', shape: 'wedge', len: 2 },
     { id: 'lw2', type: 'light', shape: 'wedge', len: 2 },
+    { id: 'hw2', type: 'heavy', shape: 'wedge', len: 2 },
     { id: 'rd1', type: 'plastic', shape: 'round', len: 1 },
+    { id: 'lr1', type: 'light', shape: 'round', len: 1 },
     { id: 'dr1', type: 'driver', len: 1 },
     { id: 'e-tiny', type: 'engine', engine: 'tiny', len: 2 },
     { id: 'e-normal', type: 'engine', engine: 'normal', len: 2 },
     { id: 'e-turbo', type: 'engine', engine: 'turbo', len: 2 },
-    { id: 'e-rocket', type: 'engine', engine: 'rocket', len: 2 }
+    { id: 'e-rocket', type: 'engine', engine: 'rocket', len: 2 },
+    { id: 'e-plasma', type: 'engine', engine: 'plasma', len: 2 },
+    { id: 'e-fusion', type: 'engine', engine: 'fusion', len: 2 },
+    { id: 'boost', type: 'booster', len: 2 },
+    { id: 'jump', type: 'jumper', len: 2 }
   ];
 
   // localStorage can be blocked (e.g. some browsers on file://), so never let it break the game.
@@ -98,8 +121,8 @@ window.BCL = window.BCL || {};
 
   B.pieceName = function (p) {
     if (p.type === 'engine') return B.ENGINES[p.engine].name;
-    if (p.shape === 'wedge') return (p.type === 'light' ? 'Foam wedge' : 'Wedge') + (p.len > 1 ? ' ×' + p.len : '');
-    if (p.shape === 'round') return 'Round brick';
+    if (p.shape === 'wedge') return (p.type === 'light' ? 'Foam wedge' : p.type === 'heavy' ? 'Metal wedge' : 'Wedge') + (p.len > 1 ? ' ×' + p.len : '');
+    if (p.shape === 'round') return p.type === 'light' ? 'Foam round brick' : 'Round brick';
     return B.MATERIALS[p.type].name + (p.len > 1 ? ' ×' + p.len : '');
   };
 
@@ -126,6 +149,8 @@ window.BCL = window.BCL || {};
     if (p.type === 'engine') return B.ENGINES[p.engine].color;
     if (p.type === 'window') return '#9fd8f5';
     if (p.type === 'heavy') return '#6b7178';
+    if (p.type === 'booster') return '#ff9800';
+    if (p.type === 'jumper') return '#8e24aa';
     return p.color || '#d01012';
   };
 })(window.BCL);

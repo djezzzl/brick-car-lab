@@ -70,11 +70,19 @@ h2 small { font-weight: normal; color: #666; font-size: 13px; }
 .result .stars { font-size: 34px; }
 .result .reason { font-size: 20px; font-weight: 700; }
 .result .why { font-size: 16px; }
-.pedals { position: absolute; left: 12px; right: 12px; bottom: 12px; display: flex; justify-content: space-between; pointer-events: none; }
-.pedal { pointer-events: auto; width: 24%; max-width: 220px; height: 84px; opacity: 0.85; touch-action: none; -webkit-user-select: none; -webkit-touch-callout: none; font-size: 26px; font-weight: 800; color: #fff; touch-action: none; user-select: none; }
+.pedals { position: absolute; left: 8px; right: 8px; bottom: 12px; display: flex; gap: 4px; justify-content: space-between; pointer-events: none; }
+.pedal { pointer-events: auto; width: 24%; max-width: 220px; min-width: 0; height: 76px; margin: 0; padding: 4px; opacity: 0.9; touch-action: none; -webkit-user-select: none; -webkit-touch-callout: none; font-size: clamp(14px, 2.5vw, 26px); font-weight: 800; color: #fff; user-select: none; }
+.pedal small { display: block; font-size: 11px; }
 .pedal.gas { background: #1e9e3a; }
 .pedal.brake { background: #d93025; }
+.pedal.boost { background: #a64b00; }
+.pedal.jump { background: #8e24aa; }
 .pedal.down { transform: translateY(3px); box-shadow: 0 0 0 #1b2a34; }
+.ability-hud { position: absolute; bottom: 98px; left: 10px; right: 10px; display: flex; justify-content: space-between; gap: 6px; pointer-events: none; font-size: 12px; font-weight: 700; }
+.ability-hud > span { background: rgba(255,255,255,0.94); padding: 4px 6px; border-radius: 6px; }
+#boost-energy { width: clamp(40px, 9vw, 100px); accent-color: #e8710a; }
+.track-guide { position: absolute; top: 8px; left: 10px; right: 10px; padding: 5px 8px; border-radius: 8px; background: rgba(255,255,255,0.94); font-size: 13px; font-weight: 700; pointer-events: none; }
+#hint-start { top: 60px; width: max-content; max-width: calc(100% - 24px); font-size: 17px; }
 .lab .speedo { font-size: 64px; font-weight: 800; line-height: 1; }
 .lab .speedo small { font-size: 18px; margin-left: 6px; }
 .hud-sub { color: #555; font-size: 13px; margin-bottom: 6px; }
